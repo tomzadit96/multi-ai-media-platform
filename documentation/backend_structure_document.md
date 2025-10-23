@@ -1,179 +1,214 @@
 # Backend Structure Document
 
-This document outlines the backend architecture, hosting, and infrastructure for the **codeguide-starter** project. It uses plain language so anyone can understand how the backend is set up and how it supports the application.
-
 ## 1. Backend Architecture
 
-- **Framework and Design Pattern**
-  - We use **Next.js API Routes** to handle all server-side logic. These routes live alongside the frontend code in the same repository, making development and deployment simpler.
-  - The backend follows a **layered pattern**:
-    1. **API Layer**: Receives requests (login, registration, data fetch).  
-    2. **Service Layer**: Contains the core business logic (user validation, password hashing).  
-    3. **Data Access Layer**: Talks to the database via a simple ORM (e.g., Prisma or TypeORM).
+This project uses a modern, full-stack approach where the backend lives alongside the frontend in a Next.js application. Here’s how it’s put together:
 
-- **Scalability**
-  - Stateless API routes can scale horizontally—new instances can spin up on demand.  
-  - We can add caching or a message queue (e.g., Redis or RabbitMQ) without changing the core code.
-
-- **Maintainability**
-  - Code for each feature is grouped by route (authentication, dashboard).  
-  - A service layer separates complex logic from request handling.
-
-- **Performance**
-  - Lightweight Node.js handlers keep response times low.  
-  - Future use of database connection pooling and Redis for caching repeated queries.
+- **Next.js API Routes**: All server-side logic is handled in Next.js API endpoints. This keeps frontend and backend in one codebase, simplifying development and deployment.
+- **Design Patterns**:
+  - **Modular Routing**: We group related API routes into folders (for example, `/api/generate`, `/api/payments`, `/api/webhooks`).
+  - **Layered Structure**: Business logic, data access, and external integrations (Replicate.com, Stripe) are separated into different utility files under `/lib` and `/services` (or similar).
+- **Support for Scalability and Performance**:
+  - Next.js API routes scale automatically on Vercel, handling more traffic without manual server management.
+  - Database queries use Drizzle ORM with prepared statements for fast, predictable performance.
+  - Serverless functions keep idle cost near zero and spin up quickly under load.
+- **Maintainability**:
+  - TypeScript everywhere ensures type safety between request handlers, data models, and database schemas.
+  - Clear folder structure (`/api`, `/db`, `/lib`, `/components`) makes it easy to find and extend features.
 
 ## 2. Database Management
 
-- **Database Choice**
-  - We recommend **PostgreSQL** for structured data and reliable transactions.  
-  - In-memory caching can be added later with **Redis** for session tokens or frequently read data.
-
-- **Data Storage and Access**
-  - Use an ORM like **Prisma** or **TypeORM** to map JavaScript/TypeScript objects to database tables.
-  - Connection pooling ensures efficient use of database connections under load.
-  - Migrations track schema changes over time, keeping development, staging, and production in sync.
-
-- **Data Practices**
-  - Passwords are never stored in plain text—they are salted and hashed with **bcrypt** before saving.
-  - All outgoing data is typed and validated to prevent malformed records.
+- **Database Technology**:
+  - **PostgreSQL** (relational SQL database) for reliable, ACID-compliant storage.
+  - **Drizzle ORM** for type-safe interactions between TypeScript and the database.
+- **Data Organization**:
+  - Entities like **Users**, **Credits**, **Generations**, **Models**, and **Transactions** each get their own table.
+  - Data relationships (for instance, each generation record links to one user and one AI model) are enforced via foreign keys.
+- **Best Practices**:
+  - Use migrations (with Drizzle Kit) to version and apply schema changes incrementally.
+  - Store database connection details in environment variables to avoid exposing credentials.
+  - Regular backups (daily snapshots) are recommended for production data safety.
 
 ## 3. Database Schema
 
-### Human-Readable Format
+### Human-Readable Overview
 
-- **Users**
-  - **id**: Unique identifier  
-  - **email**: User’s email address (unique)  
-  - **password_hash**: Securely hashed password  
-  - **created_at**: Account creation timestamp
+1. **Users**
+   - id (primary key)
+   - email, name, hashed password
+   - timestamps (created_at, updated_at)
 
-- **Sessions**
-  - **id**: Unique session record  
-  - **user_id**: Links to a user  
-  - **token**: Random string for authentication  
-  - **expires_at**: When the token stops working  
-  - **created_at**: When the session was created
+2. **Credits**
+   - id (primary key)
+   - user_id (foreign key → Users)
+   - balance (integer)
+   - updated_at
 
-- **DashboardItems** *(optional for dynamic data)*
-  - **id**: Unique record  
-  - **title**: Item title  
-  - **content**: Item details  
-  - **created_at**: When the item was added
+3. **Generations**
+   - id (primary key)
+   - user_id (foreign key → Users)
+   - model_id (foreign key → Models)
+   - prompt or input data
+   - status (queued, processing, complete, failed)
+   - cost (credits spent)
+   - result_url (where the generated media is stored)
+   - timestamps
+
+4. **Models**
+   - id (primary key)
+   - name (e.g., “text-to-video-v1”)
+   - description
+   - default_cost (credits needed per generation)
+
+5. **Transactions**
+   - id (primary key)
+   - user_id (foreign key → Users)
+   - amount (credits added)
+   - provider_id (e.g., Stripe session id)
+   - status (pending, success, failed)
+   - timestamps
+
+---
 
 ### SQL Schema (PostgreSQL)
+
 ```sql
--- Users table
 CREATE TABLE users (
   id SERIAL PRIMARY KEY,
-  email VARCHAR(255) UNIQUE NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+  email TEXT UNIQUE NOT NULL,
+  name TEXT,
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Sessions table
-CREATE TABLE sessions (
+CREATE TABLE credits (
   id SERIAL PRIMARY KEY,
-  user_id INT REFERENCES users(id) ON DELETE CASCADE,
-  token VARCHAR(255) UNIQUE NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  balance INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Dashboard items table
-CREATE TABLE dashboard_items (
+CREATE TABLE models (
   id SERIAL PRIMARY KEY,
-  title TEXT NOT NULL,
-  content TEXT,
-  created_at TIMESTAMPTZ DEFAULT now()
+  name TEXT NOT NULL,
+  description TEXT,
+  default_cost INTEGER NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
-```  
+
+CREATE TABLE generations (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  model_id INTEGER REFERENCES models(id) ON DELETE SET NULL,
+  prompt TEXT,
+  status TEXT CHECK (status IN ('queued','processing','complete','failed')) DEFAULT 'queued',
+  cost INTEGER,
+  result_url TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE transactions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  amount INTEGER NOT NULL,
+  provider_id TEXT,
+  status TEXT CHECK (status IN ('pending','success','failed')) DEFAULT 'pending',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
 
 ## 4. API Design and Endpoints
 
-- **Approach**: We follow a **RESTful** style, grouping related endpoints under `/api` directories.
+We follow a **RESTful** style. All endpoints live under `/app/api` in the Next.js project.
 
-- **Key Endpoints**
-  - `POST /api/auth/register`  
-    • Accepts `{ email, password }`  
-    • Creates a new user and issues a session token  
-  - `POST /api/auth/login`  
-    • Accepts `{ email, password }`  
-    • Verifies credentials and returns a session token  
-  - `POST /api/auth/logout`  
-    • Invalidates the session token on the server  
-  - `GET /api/dashboard/data`  
-    • Requires a valid session  
-    • Returns user-specific data or dashboard items  
+- **/api/auth/**
+  - **POST /signup**: Create a new user, initialize credits.
+  - **POST /signin**: Authenticate and start a secure session.
 
-- **Communication**
-  - Frontend sends JSON requests; backend replies with JSON and appropriate HTTP status codes.  
-  - Protected routes check for a valid session token (in cookies or Authorization header).
+- **/api/generate/**
+  - **POST /**: Accepts user prompt or uploaded file, checks credit balance, queues a job with Replicate.com, deducts credits, returns a job id.
+  - **GET /status?jobId=**: Returns the current status of a generation job.
+
+- **/api/webhooks/replicate/**
+  - **POST /**: Replicate.com calls this when a job finishes. We update the generation record (status, result URL).
+
+- **/api/payments/**
+  - **POST /create-session**: Creates a Stripe checkout session for credit top-up.
+  - **POST /webhook**: Listens for Stripe events (payment success), updates transaction record and user’s credit balance.
+
+- **/api/admin/** (protected)
+  - **GET /users**: List all users.
+  - **GET /generations**: Fetch all generation records.
+  - **GET /transactions**: Fetch all top-up transactions.
+  - **POST /models**: Add or update available AI models.
 
 ## 5. Hosting Solutions
 
-- **Cloud Provider**:  
-  - **Vercel** (recommended) offers seamless Next.js deployments, auto-scaling, and built-in CDN.  
-  - Alternatively, **Netlify** or any Node.js-capable host will work.
-
-- **Benefits**
-  - **Reliability**: Global servers and failover across regions.  
-  - **Scalability**: Auto-scale serverless functions based on traffic.  
-  - **Cost-Effectiveness**: Pay-per-use model means low cost for small projects.
+- **Platform**: Vercel
+  - **Why Vercel?**
+    - Native support for Next.js API routes.
+    - Auto-scaling serverless functions.
+    - Built-in CI/CD from Git pushes.
+    - Global CDN for static assets and pages.
+- **Database Hosting**: Any managed PostgreSQL provider (e.g., Supabase, Heroku Postgres, ElephantSQL)
+  - Enables automatic backups, high availability, and easy scaling.
+- **Local Development**: Docker Compose with a PostgreSQL container ensures everyone on the team has a consistent environment.
 
 ## 6. Infrastructure Components
 
-- **Load Balancer**
-  - Provided by the hosting platform—distributes API requests across function instances.
-
-- **CDN (Content Delivery Network)**
-  - Vercel’s global edge network caches static assets (CSS, JS, images) for faster page loads.
-
-- **Caching**
-  - **Redis** (optional) for session storage or caching dashboard queries to reduce database load.
-
-- **Object Storage**
-  - For file uploads or backups, integrate with AWS S3 or similar services.
-
-- **Message Queue**
-  - In future, use **RabbitMQ** or **Kafka** for background tasks (e.g., email notifications).
+- **Load Balancer**: Handled by Vercel’s serverless platform—routes requests to functions worldwide.
+- **Content Delivery Network (CDN)**: Vercel’s built-in CDN caches static assets and pre-rendered pages close to users.
+- **Caching**:
+  - HTTP caching on static assets.
+  - Optionally, in-memory or Redis caching can be added for frequently read data (like model lists).
+- **Containerization**:
+  - Docker for local dev ensures parity with production.
 
 ## 7. Security Measures
 
-- **Authentication & Authorization**
-  - Passwords hashed with **bcrypt** and salted.  
-  - Session tokens stored in secure, HttpOnly cookies or Authorization headers.  
-  - Protected endpoints verify tokens before proceeding.
-
-- **Data Encryption**
-  - **HTTPS/TLS** encrypts data in transit.  
-  - Database connections use SSL to encrypt data between the app and the database.
-
-- **Input Validation**
-  - Every incoming request is validated (e.g., valid email format, password length) to prevent SQL injection or other attacks.
-
-- **Web Security Best Practices**
-  - Enable **CORS** policies to limit allowed origins.  
-  - Use **CSRF tokens** or same-site cookies to prevent cross-site requests.  
-  - Set secure headers with **Helmet** or a similar middleware.
+- **Authentication & Authorization**:
+  - Uses a secure auth library (e.g., `better-auth` or NextAuth) to handle sessions and tokens.
+  - Role-based access: normal users vs. admin routes.
+- **Data Encryption**:
+  - SSL/TLS everywhere (Vercel endpoints and database connections).
+  - Passwords stored as salted hashes.
+- **Environment Variables**:
+  - All secrets (Replicate API key, Stripe keys, database URL) live in `process.env`, never checked into source control.
+- **Input Validation**:
+  - Validate and sanitize all user inputs (prompts, file uploads) to prevent injection attacks.
+- **Webhooks**:
+  - Validate signature headers on incoming webhooks from Stripe and Replicate.com.
 
 ## 8. Monitoring and Maintenance
 
-- **Performance Monitoring**
-  - Integrate **Sentry** or **LogRocket** for real-time crash reporting and performance tracing.  
-  - Use Vercel’s built-in analytics to track request latencies and error rates.
-
-- **Logging**
-  - Structured logs (JSON) for all API requests and errors, shipped to a log management service like **Datadog** or **Logflare**.
-
-- **Health Checks**
-  - Define a `/health` endpoint that returns a 200 status if the service is up and the database is reachable.
-
-- **Maintenance Strategies**
-  - Automated migrations run on deploy to keep the database schema up to date.  
-  - Scheduled dependency audits and security scans (e.g., `npm audit`).
-  - Regular backups of the database (daily or weekly depending on usage).
+- **Logging**:
+  - Use built-in Vercel function logs for serverless calls.
+  - Integrate an external logging service (e.g., Sentry or LogRocket) to track errors and performance.
+- **Metrics**:
+  - Vercel Analytics for request volumes and latencies.
+  - Database monitoring via the PostgreSQL provider’s dashboard.
+- **Backups & Migrations**:
+  - Schedule daily backups for the production database.
+  - Use Drizzle Kit for versioned migrations; apply them automatically in CI/CD.
+- **Health Checks**:
+  - Add simple cron job or uptime-monitor (e.g., UptimeRobot) to ping a `/health` endpoint and alert on failures.
 
 ## 9. Conclusion and Overall Backend Summary
 
-The backend for **codeguide-starter** is built on Next.js API Routes and Node.js, paired with PostgreSQL for data and optional Redis for caching. It follows a clear layered architecture that keeps code easy to maintain and extend. With RESTful endpoints for authentication and data, secure practices like password hashing and HTTPS, and hosting on Vercel for scalability and global performance, this setup meets the project’s goals for a fast, secure, and developer-friendly foundation. Future enhancements—such as background job queues, advanced monitoring, or richer data models—can be added without disrupting the core structure.
+This backend brings together Next.js API routes, PostgreSQL with Drizzle ORM, and secure integrations with Replicate.com and Stripe. It’s designed for:
+
+- **Scalability**: Automatic scaling on Vercel and a managed database.
+- **Maintainability**: Clear folder structure, type safety, and migrations.
+- **Performance**: CDN for static content, serverless functions for dynamic logic.
+- **Security**: Proper auth, encrypted connections, and webhook validation.
+
+Unique aspects:
+
+- **One-repo full-stack**: Frontend and backend live together, simplifying development and deployment.
+- **Type-safe database layer**: Drizzle ORM keeps code and data schemas in sync.
+- **Built-in credit and media history system**: Pre-defined schema and API patterns ready for extension.
+
+With this setup, your team can focus on building the AI media generation features and user flows, while the solid backend foundation handles authentication, data integrity, hosting, and security out of the box.

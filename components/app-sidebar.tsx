@@ -15,10 +15,14 @@ import {
   IconFolder,
   IconHelp,
   IconListDetails,
+  IconPhoto,
   IconReport,
   IconSearch,
   IconSettings,
   IconUsers,
+  IconVideo,
+  IconCreditCard,
+  IconHistory,
 } from "@tabler/icons-react"
 
 import { NavDocuments } from "@/components/nav-documents"
@@ -39,28 +43,30 @@ const staticData = {
   navMain: [
     {
       title: "Dashboard",
-      url: "#",
+      url: "/dashboard",
       icon: IconDashboard,
     },
     {
-      title: "Lifecycle",
+      title: "AI Generation",
       url: "#",
-      icon: IconListDetails,
-    },
-    {
-      title: "Analytics",
-      url: "#",
-      icon: IconChartBar,
-    },
-    {
-      title: "Projects",
-      url: "#",
-      icon: IconFolder,
-    },
-    {
-      title: "Team",
-      url: "#",
-      icon: IconUsers,
+      icon: IconFileAi,
+      items: [
+        {
+          title: "Text to Image",
+          url: "/dashboard/text-to-image",
+          icon: IconPhoto,
+        },
+        {
+          title: "Text to Video",
+          url: "/dashboard/text-to-video",
+          icon: IconVideo,
+        },
+        {
+          title: "Image to Video",
+          url: "/dashboard/image-to-video",
+          icon: IconVideo,
+        },
+      ],
     },
   ],
   navClouds: [
@@ -113,6 +119,16 @@ const staticData = {
   ],
   navSecondary: [
     {
+      title: "Credits",
+      url: "/dashboard/credits",
+      icon: IconCreditCard,
+    },
+    {
+      title: "History",
+      url: "/dashboard/history",
+      icon: IconHistory,
+    },
+    {
       title: "Settings",
       url: "#",
       icon: IconSettings,
@@ -121,11 +137,6 @@ const staticData = {
       title: "Get Help",
       url: "#",
       icon: IconHelp,
-    },
-    {
-      title: "Search",
-      url: "#",
-      icon: IconSearch,
     },
   ],
   documents: [
